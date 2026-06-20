@@ -23,7 +23,9 @@ async function bootstrap(): Promise<void> {
   const proxyRoutes: Array<{ prefix: string; envKey: string; defaultPort: number }> = [
     { prefix: '/auth',           envKey: 'AUTH_SERVICE_URL',     defaultPort: 3001 },
     { prefix: '/users',          envKey: 'USER_SERVICE_URL',      defaultPort: 3002 },
-    { prefix: '/internal/users', envKey: 'USER_SERVICE_URL',      defaultPort: 3002 },
+    // NOTE: `/internal/*` routes are intentionally NOT proxied. They are
+    // unauthenticated service-to-service endpoints (e.g. user bootstrap) and must
+    // only be reachable on the private network, never through the public gateway.
     { prefix: '/matches',        envKey: 'CHAT_SERVICE_URL',      defaultPort: 3003 },
     { prefix: '/discovery',      envKey: 'MATCHING_SERVICE_URL',  defaultPort: 3005 },
   ];

@@ -26,7 +26,8 @@ export class ProxyMiddleware implements NestMiddleware {
     const routes: Array<{ prefix: string; target: string }> = [
       { prefix: '/auth', target: config.get('AUTH_SERVICE_URL', 'http://localhost:3001') },
       { prefix: '/users', target: config.get('USER_SERVICE_URL', 'http://localhost:3002') },
-      { prefix: '/internal/users', target: config.get('USER_SERVICE_URL', 'http://localhost:3002') },
+      // `/internal/*` is deliberately not routed: those endpoints are
+      // unauthenticated and must stay private (never reachable via the gateway).
       { prefix: '/matches', target: config.get('CHAT_SERVICE_URL', 'http://localhost:3003') },
       { prefix: '/discovery', target: config.get('MATCHING_SERVICE_URL', 'http://localhost:3005') },
     ];

@@ -9,10 +9,10 @@ import { ZoneClassifier } from './zone-classifier';
 describe('ZoneClassifier', () => {
   const classifier = new ZoneClassifier();
 
-  it('returns UNMAPPED below message threshold', () => {
+  it('returns STEADY (cold-start default) below message threshold', () => {
     expect(
       classifier.classify({ rts: 0.9, eds: 0.9, gi: 0, reciprocity: 0.9, totalMessages: 2 }),
-    ).toBe(Zone.UNMAPPED);
+    ).toBe(Zone.STEADY);
   });
 
   it('classifies ghost town pattern', () => {

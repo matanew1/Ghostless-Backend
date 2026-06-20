@@ -69,49 +69,65 @@ export class ScoringService {
     const metrics = await this.prisma.userMetrics.findUnique({ where: { userId } });
     if (!metrics) return 'updated';
 
+    // Own messages drive the engagement-depth signal (length, questions, thread depth).
     const messages = await this.prisma.message.findMany({
       where: { senderId: userId },
       orderBy: { createdAt: 'asc' },
       take: 500,
     });
 
-    const responseTimes: number[] = [];
     const lengths = messages.map((m) => m.content.length);
     const questionCount = messages.filter((m) => m.isQuestion).length;
-
-    for (let i = 1; i < messages.length; i++) {
-      const prev = messages[i - 1];
-      const curr = messages[i];
-      if (prev.senderId !== curr.senderId) {
-        responseTimes.push(curr.createdAt.getTime() - prev.createdAt.getTime());
-      }
-    }
 
     const matches = await this.prisma.match.findMany({
       where: { OR: [{ userAId: userId }, { userBId: userId }] },
     });
 
+    // Response time, unread, and reciprocity are conversation-level signals: they
+    // require BOTH participants' messages per match, not just the user's own. We
+    // pull one recent window per match and derive all three from it in a single pass.
+    const responseTimes: number[] = [];
     let unread = 0;
     const reciprocitySamples: number[] = [];
 
     for (const match of matches) {
-      const unreadCount = await this.prisma.message.count({
-        where: {
-          matchId: match.id,
-          senderId: { not: userId },
-          readAt: null,
-        },
-      });
-      if (unreadCount > 0) unread++;
+      const partnerId = match.userAId === userId ? match.userBId : match.userAId;
 
-      const sentA = await this.prisma.message.count({
-        where: { matchId: match.id, senderId: match.userAId },
+      const convo = await this.prisma.message.findMany({
+        where: { matchId: match.id },
+        orderBy: { createdAt: 'desc' },
+        take: 500,
+        select: { senderId: true, createdAt: true, readAt: true },
       });
-      const sentB = await this.prisma.message.count({
-        where: { matchId: match.id, senderId: match.userBId },
-      });
-      const max = Math.max(sentA, sentB, 1);
-      const min = Math.min(sentA, sentB);
+      convo.reverse(); // chronological order for response-time pairing
+
+      let sentByUser = 0;
+      let sentByPartner = 0;
+      let hasUnreadFromPartner = false;
+
+      for (let i = 0; i < convo.length; i++) {
+        const curr = convo[i];
+        if (curr.senderId === userId) {
+          sentByUser++;
+        } else {
+          sentByPartner++;
+          if (curr.readAt === null) hasUnreadFromPartner = true;
+        }
+
+        // RTS measures how fast the USER replies: a message from the user that
+        // directly follows one from the partner is a reply; record the delay.
+        if (i > 0) {
+          const prev = convo[i - 1];
+          if (prev.senderId === partnerId && curr.senderId === userId) {
+            responseTimes.push(curr.createdAt.getTime() - prev.createdAt.getTime());
+          }
+        }
+      }
+
+      if (hasUnreadFromPartner) unread++;
+
+      const max = Math.max(sentByUser, sentByPartner, 1);
+      const min = Math.min(sentByUser, sentByPartner);
       reciprocitySamples.push(min / max);
     }
 
