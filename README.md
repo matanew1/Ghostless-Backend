@@ -1,6 +1,8 @@
 # Ghostless Backend — Technical Reference
 
-Behavioral dating backend. NestJS monorepo with six microservices, Kafka (Redpanda), PostgreSQL (Supabase), and Redis.
+Behavioral dating backend. Instead of ranking people by profile alone, Ghostless scores how users actually communicate — reply speed, conversation depth, ghosting, and reciprocity — and uses those signals to place each user in a behavioral **zone** and to rank discovery candidates.
+
+NestJS 11 monorepo with six microservices, Kafka (Redpanda) for async events, PostgreSQL (Supabase) via Prisma 7, Redis for realtime pub/sub, and BullMQ for background jobs.
 
 ---
 
@@ -446,45 +448,89 @@ An in-process queue backed by Redis. Deduplicates rapid-fire events for the same
 
 ## Quick Start
 
+### Prerequisites
+
+- **Node.js 20+** and npm
+- **Docker** (for local Redis + Redpanda) — or your own Redis and Kafka brokers
+- A **PostgreSQL** database (the project targets Supabase, but any Postgres works)
+
+### Steps
+
 ```bash
 # 1. Clone and install
 git clone <repo>
 cd Ghostless-Backend
-cp .env.example .env        # fill in values below
-npm install
+cp .env.example .env        # fill in DATABASE_URL, JWT_SECRET, etc. (see below)
+npm install                 # postinstall runs `prisma generate`
 
-# 2. Generate Prisma client
-npm run prisma:generate
+# 2. Start local infrastructure (Redis + Redpanda/Kafka)
+docker compose up -d
 
 # 3. Apply all migrations to your database
-npx prisma migrate deploy
+npx prisma migrate deploy   # or `npm run prisma:migrate` in dev
 
-# 4. Create Kafka topics (Redpanda must be running)
+# 4. Create Kafka topics (Redpanda must be running — step 2)
 npm run kafka:topics
 
-# 5. Start all services in watch mode
+# 5. (optional) Seed demo bot profiles for discovery
+npm run seed:bot-girls
+
+# 6. Start all six services in watch mode
 npm run start:dev
+```
+
+The gateway listens on **http://localhost:3000**. A combined Swagger index of every service's docs is served at `GET http://localhost:3000/docs/services`.
+
+> **Note:** `docker compose up` only provisions Redis and Redpanda — the Node services run on the host via `npm run start:dev`. There is no app Dockerfile.
+
+### Local infrastructure (docker-compose)
+
+| Service | URL | Purpose |
+|---|---|---|
+| Redis | `localhost:6379` | Realtime pub/sub + BullMQ queues |
+| Redis Commander | http://localhost:8081 | Redis browser UI |
+| Redpanda (Kafka) | `localhost:19092` | Event broker (Kafka-compatible) |
+| Redpanda Console | http://localhost:8080 | Kafka topics/messages UI |
+
+### Useful scripts
+
+```bash
+npm run build:all          # nest build every service
+npm run start:dev:gateway  # run just the api-gateway in watch mode
+npm run prisma:studio      # open Prisma Studio against DATABASE_URL
+npm run auth:google:smoke  # local Google OAuth smoke test
+npm run lint               # eslint --fix across apps and libs
 ```
 
 ### Environment variables
 
-| Variable | Description |
-|---|---|
-| `DATABASE_URL` | PostgreSQL connection string (Supabase) |
-| `JWT_SECRET` | HS256 signing secret for access tokens |
-| `JWT_EXPIRES_IN` | Access token TTL (default: `15m`) |
-| `REFRESH_TOKEN_TTL_DAYS` | Refresh token lifetime (default: `7`) |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID |
-| `KAFKA_BROKER` | Kafka broker address (default: `localhost:9092`) |
-| `REDIS_URL` | Redis URL for the recalc queue |
-| `SUPABASE_URL` | Supabase project URL (for Storage uploads) |
-| `SUPABASE_SERVICE_KEY` | Supabase service-role key |
+See [.env.example](.env.example) for the full list with inline notes. Key variables:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | — | PostgreSQL connection string (Supabase) |
+| `JWT_SECRET` | — | HS256 signing secret for access tokens |
+| `JWT_ACCESS_EXPIRES` | `15m` | Access token TTL |
+| `JWT_REFRESH_EXPIRES` | `7d` | Refresh token lifetime |
+| `GOOGLE_CLIENT_ID` | — | Google OAuth client ID (audience) |
+| `GOOGLE_IOS_CLIENT_ID` / `GOOGLE_ANDROID_CLIENT_ID` / `GOOGLE_WEB_CLIENT_ID` | — | Additional accepted token audiences (optional) |
+| `KAFKA_BROKERS` | `localhost:19092` | Comma-separated Kafka broker addresses |
+| `KAFKA_CLIENT_ID` | `ghostless` | Kafka client id prefix |
+| `REDIS_URL` | `redis://localhost:6379` | Redis URL (pub/sub + BullMQ) |
+| `SUPABASE_URL` | — | Supabase project URL (Storage uploads) |
+| `SUPABASE_SERVICE_ROLE_KEY` | — | Supabase service-role key |
+| `HF_API_TOKEN` | — | Hugging Face token for the question classifier; empty = heuristic-only fallback |
+| `HF_TIMEOUT_MS` | `5000` | Per-request HF timeout |
+| `SCORING_RECALC_CONCURRENCY` | `8` | BullMQ recalc worker concurrency |
+| `SCORING_RECALC_DEBOUNCE_MS` | `10000` | Debounce window for burst recalc dedup |
+| `*_SERVICE_PORT` / `*_SERVICE_URL` | `3000`–`3005` | Per-service ports and gateway proxy targets |
 
 ### Running tests
 
 ```bash
-npm test             # unit tests for all services
-npm run test:e2e     # end-to-end tests
+npm test                  # unit tests (jest)
+npm run test:e2e          # end-to-end tests
+npm run test:integration  # integration tests (BullMQ event flow, needs Redis)
 ```
 
 ---
